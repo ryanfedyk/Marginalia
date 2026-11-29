@@ -1,5 +1,5 @@
 import "server-only";
-import { ApiError, GoogleGenAI, type Part } from "@google/genai";
+import { ApiError, GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import type { z } from "zod";
 import { RateLimitedError, Throttle, retryDelayMs } from "./throttle";
 
@@ -74,7 +74,8 @@ export async function withFallback<T>(
         // Google asked us to slow down: pause every request, not just this one.
         if (status === 429) limiter.pause(model, retryDelayMs(err instanceof Error ? err.message : ""));
         console.warn(`Gemini ${model} failed (${status ?? "error"}): ${geminiReason(err)}`);
-        if ((status !== undefined && SKIP_MODEL.has(status)) || isQuotaError(err)) break;
+        // Too slow, an unusable answer, a request the model can't serve, or no quota left: try the next model.
+        if ((status !== undefined && SKIP_MODEL.has(status)) || isQuotaError(err) || isTimeout(err) || err instanceof ModelOutputError) break;
         if (status === undefined || !TRANSIENT.has(status)) throw err;
         if (i < attempts - 1) await sleep(base * 2 ** i + Math.random() * 250);
       }
@@ -96,6 +97,15 @@ export class AIUnavailableError extends Error {
 
 export class AIRefusalError extends Error {}
 
+/** The model answered, but not usably (empty, cut off, or not matching the schema). */
+export class ModelOutputError extends Error {}
+
+/** A request that ran past its time limit (aborted by the SDK). */
+function isTimeout(err: unknown): boolean {
+  const e = err as { name?: string; message?: string };
+  return /abort|timeout|timed out/i.test(`${e?.name ?? ""} ${e?.message ?? ""}`);
+}
+
 let client: GoogleGenAI | null = null;
 function getClient(): GoogleGenAI {
   const key = apiKey();
@@ -112,29 +122,68 @@ type Content = string | Part[];
 const toParts = (c: Content): Part[] => (typeof c === "string" ? [{ text: c }] : c);
 
 /** One-shot request constrained to a JSON schema, validated with zod. */
+export type Thinking = "minimal" | "low" | "medium" | "high";
+const THINKING: Record<Thinking, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
+
+/** One-shot request constrained to a JSON schema, validated with zod. */
 export async function structured<T>(opts: {
   system: string;
   content: Content;
   schema: z.ZodType<T>;
   jsonSchema: Record<string, unknown>;
+  /** How hard the model should think. Bulk sorting jobs are much faster at "low". Default: the model's own. */
+  thinking?: Thinking;
+  /** Give up on a model after this long and try the next one. */
+  timeoutMs?: number;
+  /** Tries per model on transient errors (default 3). */
+  attempts?: number;
 }): Promise<T> {
-  const res = await withFallback((model) =>
-    getClient().models.generateContent({
-      model,
-      contents: [{ role: "user", parts: toParts(opts.content) }],
-      config: {
-        systemInstruction: opts.system,
-        responseMimeType: "application/json",
-        responseJsonSchema: opts.jsonSchema,
-      },
-    }),
+  return withFallback(
+    async (model) => {
+      const request = (withThinking: boolean) =>
+        getClient().models.generateContent({
+          model,
+          contents: [{ role: "user", parts: toParts(opts.content) }],
+          config: {
+            systemInstruction: opts.system,
+            responseMimeType: "application/json",
+            responseJsonSchema: opts.jsonSchema,
+            // Room for the answer even after the model has thought for a while.
+            maxOutputTokens: 32768,
+            ...(withThinking && opts.thinking ? { thinkingConfig: { thinkingLevel: THINKING[opts.thinking] } } : {}),
+            ...(opts.timeoutMs ? { httpOptions: { timeout: opts.timeoutMs } } : {}),
+          },
+        });
+      let res;
+      try {
+        res = await request(true);
+      } catch (err) {
+        // A model that doesn't accept this thinking setting: ask again without it.
+        if (opts.thinking && err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message)) res = await request(false);
+        else throw err;
+      }
+      const text = res.text;
+      if (!text) {
+        const reason = res.promptFeedback?.blockReason ?? res.candidates?.[0]?.finishReason;
+        if (reason && /SAFETY|BLOCK|PROHIBITED|RECITATION/i.test(String(reason)))
+          throw new AIRefusalError(`Gemini couldn’t answer (${reason}).`);
+        throw new ModelOutputError(`empty answer${reason ? ` (${reason})` : ""}`);
+      }
+      try {
+        return opts.schema.parse(JSON.parse(text));
+      } catch {
+        // Usually an answer cut off mid-way; another model may manage it.
+        const finish = res.candidates?.[0]?.finishReason;
+        throw new ModelOutputError(`unreadable answer${finish ? ` (${finish})` : ""}`);
+      }
+    },
+    { attempts: opts.attempts },
   );
-  const text = res.text;
-  if (!text) {
-    const reason = res.promptFeedback?.blockReason ?? res.candidates?.[0]?.finishReason;
-    throw new AIRefusalError(reason ? `Gemini couldn’t answer (${reason}).` : "Gemini returned no answer.");
-  }
-  return opts.schema.parse(JSON.parse(text));
 }
 
 /**
@@ -210,6 +259,11 @@ export function errorResponse(err: unknown): Response {
   }
   if (err instanceof AIRefusalError) return Response.json({ error: err.message }, { status: 422 });
   if (err instanceof RateLimitedError) return Response.json({ error: err.message, code: "busy" }, { status: 429 });
+  if (err instanceof ModelOutputError || isTimeout(err))
+    return Response.json(
+      { error: "Gemini took too long or sent back an incomplete answer. Please try again in a moment." },
+      { status: 504 },
+    );
   if (err instanceof ApiError) {
     if (isQuotaError(err))
       return Response.json(

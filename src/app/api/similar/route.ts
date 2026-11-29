@@ -66,6 +66,7 @@ export async function POST(req: Request) {
       system: SYSTEM,
       schema: SimilarSchema,
       jsonSchema: SIMILAR_JSON_SCHEMA,
+      timeoutMs: 120_000,
       content: lines.join("\n"),
     });
     const owned = new Set((body.owned ?? []).map((t) => t.toLowerCase()));

@@ -1,6 +1,6 @@
 import { ApiError } from "@google/genai";
 import { describe, expect, it, vi } from "vitest";
-import { geminiReason, withFallback as realWithFallback } from "./ai";
+import { ModelOutputError, geminiReason, withFallback as realWithFallback } from "./ai";
 import { Throttle } from "./throttle";
 
 // Tests get their own instant, unlimited traffic light.
@@ -37,6 +37,17 @@ describe("withFallback", () => {
     });
     await expect(withFallback(call, { models: ["a", "b"], baseDelayMs: 1 })).resolves.toBe("b");
     expect(call.mock.calls.map((c) => c[0])).toEqual(["a", "b"]);
+  });
+
+  it("moves to the next model when one is too slow or sends back an unusable answer", async () => {
+    const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const call = vi.fn(async (m: string) => {
+      if (m === "a") throw timeout;
+      if (m === "b") throw new ModelOutputError("unreadable answer (MAX_TOKENS)");
+      return m;
+    });
+    await expect(withFallback(call, { models: ["a", "b", "c"], baseDelayMs: 1 })).resolves.toBe("c");
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["a", "b", "c"]); // no same-model retries
   });
 
   it("skips a model that doesn't exist (404) without retrying it", async () => {

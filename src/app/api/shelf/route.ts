@@ -60,6 +60,7 @@ export async function POST(req: Request) {
       system: SYSTEM,
       schema: ShelfSchema,
       jsonSchema: SHELF_JSON_SCHEMA,
+      timeoutMs: 150_000,
       content: [
         { inlineData: { mimeType: mediaType, data: body.image } },
         { text: "Catalogue the books on this shelf." },

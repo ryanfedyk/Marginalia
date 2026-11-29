@@ -71,7 +71,7 @@ export async function POST(req: Request) {
   parts.push("Which 3 should I read next?");
 
   try {
-    const { picks } = await structured({ system: SYSTEM, schema: Schema, jsonSchema: JSON_SCHEMA, content: parts.join("\n\n") });
+    const { picks } = await structured({ system: SYSTEM, schema: Schema, jsonSchema: JSON_SCHEMA, content: parts.join("\n\n"), timeoutMs: 120_000 });
     const seen = new Set<number>();
     const out = picks
       .filter((p) => p.book >= 1 && p.book <= want.length && !seen.has(p.book) && seen.add(p.book))

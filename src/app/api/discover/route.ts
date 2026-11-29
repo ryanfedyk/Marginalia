@@ -75,6 +75,7 @@ export async function POST(req: Request) {
       system: SYSTEM,
       schema: ProfileSchema,
       jsonSchema: PROFILE_JSON_SCHEMA,
+      timeoutMs: 120_000,
       content: `Here is my library:\n\n${library}\n\nDescribe my taste and recommend what I should read next.`,
     });
     return Response.json({ profile });

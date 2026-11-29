@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { errorResponse, structured } from "@/lib/ai";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
+
+/** Cloud Run cuts requests off at 300s; leave headroom. */
+const BUDGET_MS = 240_000;
 
 interface Entry {
   id: string;
@@ -111,12 +114,17 @@ export async function POST(req: Request) {
   const { size, target } = sizing(books.length);
   const inRange = (n: number) => Number.isInteger(n) && n >= 1 && n <= books.length;
 
+  const started = Date.now();
   try {
     const { collections } = await structured({
       system: SYSTEM.replace("{target}", String(target)).replace("{size}", String(size)),
       schema: Schema,
       jsonSchema: JSON_SCHEMA,
       content: `My library (${books.length} books):\n\n${list}\n\nOrganise all of it into collections.`,
+      // Sorting books into groups doesn't need deep reasoning, and deep reasoning on a big library is slow.
+      thinking: "low",
+      timeoutMs: 110_000,
+      attempts: 2,
     });
     const groups = collections
       .map((c) => ({ name: c.name.trim(), blurb: c.blurb.trim(), books: [...new Set(c.books.filter(inRange))] }))
@@ -125,7 +133,8 @@ export async function POST(req: Request) {
     // Second pass: if more than a handful of books were left out, place them.
     const placed = new Set(groups.flatMap((g) => g.books));
     const leftovers = books.map((_, i) => i + 1).filter((n) => !placed.has(n));
-    if (groups.length && leftovers.length > Math.max(3, Math.round(books.length * 0.05))) {
+    const timeLeft = BUDGET_MS - (Date.now() - started);
+    if (groups.length && leftovers.length > Math.max(3, Math.round(books.length * 0.05)) && timeLeft > 45_000) {
       try {
         const existing = groups.map((g, i) => `C${i + 1}. ${g.name} — ${g.blurb}`).join("\n");
         const left = leftovers.map((n) => line(books[n - 1], n - 1)).join("\n");
@@ -134,6 +143,9 @@ export async function POST(req: Request) {
           schema: AssignSchema,
           jsonSchema: ASSIGN_JSON_SCHEMA,
           content: `Existing collections:\n${existing}\n\nLeftover books:\n${left}\n\nPlace every leftover book.`,
+          thinking: "low",
+          timeoutMs: Math.min(80_000, timeLeft - 10_000),
+          attempts: 1,
         });
         const leftSet = new Set(leftovers);
         for (const a of extra.assignments) {

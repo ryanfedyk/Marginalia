@@ -36,6 +36,19 @@ export function CollectionsView({
   const setCollections = useLibrary((s) => s.setCollections);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+
+  // A visible timer, so a long redraw of a big library doesn't look stuck.
+  useEffect(() => {
+    if (!loading) return setElapsed(0);
+    const started = Date.now();
+    const t = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [loading]);
+  const progress =
+    elapsed < 8
+      ? "Reading your shelves…"
+      : `Still sorting ${books.length} books into collections, ${elapsed}s. A large library can take a minute or two.`;
 
   async function draw() {
     if (drawing) return;
@@ -112,7 +125,7 @@ export function CollectionsView({
       <div>
         {loading || (aiReady && books.length >= 4 && !error) ? (
           <>
-            <p className="mb-10 animate-pulse font-serif text-[15px] italic text-faint">Drawing your collections…</p>
+            <p className="mb-10 font-serif text-[15px] italic text-faint" aria-live="polite">{loading ? progress : "Drawing your collections…"}</p>
             {[0, 1].map((i) => (
               <div key={i} className="mb-14" aria-hidden>
                 <div className="mb-5 h-5 w-56 animate-pulse rounded bg-paper-3" />
@@ -162,7 +175,7 @@ export function CollectionsView({
         </div>
       )}
       {error && <p className="-mt-6 mb-8 text-right text-xs text-accent">{error}</p>}
-      {loading && <p className="mb-8 animate-pulse font-serif text-[15px] italic text-faint">Redrawing your collections…</p>}
+      {loading && <p className="mb-8 font-serif text-[15px] italic text-faint" aria-live="polite">{progress}</p>}
       <div className={`transition-opacity duration-300 ${loading ? "opacity-40" : ""}`}>
         {rows.map((r, i) => (
           <CollectionRow key={r.key} row={r} coverWidth={coverWidth} onOpen={onOpen} onDiscover={setDiscovering} index={i} />

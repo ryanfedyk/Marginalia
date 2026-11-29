@@ -62,7 +62,7 @@ export async function POST(req: Request) {
   lines.push("Recommend 8 books for this collection.");
 
   try {
-    const { books } = await structured({ system: SYSTEM, schema: Schema, jsonSchema: JSON_SCHEMA, content: lines.join("\n") });
+    const { books } = await structured({ system: SYSTEM, schema: Schema, jsonSchema: JSON_SCHEMA, content: lines.join("\n"), timeoutMs: 120_000 });
     const owned = new Set((body.owned ?? []).map((t) => t.toLowerCase().split(" — ")[0]));
     return Response.json({ books: books.filter((b) => !owned.has(b.title.toLowerCase())).slice(0, 8) });
   } catch (err) {
