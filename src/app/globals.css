@@ -23,6 +23,9 @@
 
 @layer base {
   html {
+    /* Marginalia is a light design: stop browsers in dark mode from drawing their own dark/light controls. */
+    color-scheme: light only;
+    background: #fdfdfb;
     background: var(--color-paper);
     color: var(--color-ink);
     -webkit-font-smoothing: antialiased;
@@ -43,6 +46,9 @@
   }
   button {
     cursor: pointer;
+    /* Never let the browser paint its native button look (Safari can draw a light background under our text). */
+    -webkit-appearance: none;
+    appearance: none;
   }
   button:disabled {
     cursor: default;
@@ -68,11 +74,16 @@
     transition: background 160ms, color 160ms, border-color 160ms, opacity 160ms;
   }
   .btn-primary {
-    background: var(--color-ink);
-    color: var(--color-paper);
+    /* Literal colours first, so the button stays dark-with-light-text even if a variable fails to resolve. */
+    background-color: #1a1a1a;
+    background-color: var(--color-ink, #1a1a1a);
+    background-image: none;
+    color: #fdfdfb;
+    color: var(--color-paper, #fdfdfb);
+    -webkit-text-fill-color: currentColor;
   }
   .btn-primary:hover:not(:disabled) {
-    background: #333;
+    background-color: #333;
   }
   .btn-ghost {
     border: 1px solid var(--color-rule);
@@ -84,7 +95,14 @@
     background: var(--color-paper-2);
   }
   .btn:disabled {
-    opacity: 0.45;
+    opacity: 0.55;
+  }
+  /* A switched-off primary button stays readable: soft grey pill, grey text (not a faded dark blob). */
+  .btn-primary:disabled {
+    opacity: 1;
+    background-color: #ecebe7;
+    color: #8a877f;
+    -webkit-text-fill-color: #8a877f;
   }
   .field {
     width: 100%;
@@ -185,4 +203,11 @@ input[type="search"]::-webkit-search-cancel-button,
 input[type="search"]::-webkit-search-decoration {
   -webkit-appearance: none;
   appearance: none;
+}
+
+/* The dark "selected" pills (Shelf/Collections, reading status, note type): same safety net as .btn-primary. */
+.bg-ink.text-paper {
+  background-color: #1a1a1a;
+  color: #fdfdfb;
+  -webkit-text-fill-color: #fdfdfb;
 }
